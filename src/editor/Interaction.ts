@@ -12,53 +12,30 @@
  *     contentY = (rootY - panY) / zoom
  */
 
-import type React from 'react';
-import { DragState, Room, PlacedObject } from '../model/types';
+import type { AppState, DragState, Room, PlacedObject } from '../model/types';
 import { pixelsToCm } from '../utils/scale';
 
-/**
- * We accept both MouseEvent and PointerEvent so you can use either.
- * (Your page.tsx uses PointerEvent now.)
- */
-type SvgInputEvent =
-  | React.PointerEvent<SVGSVGElement>
-  | React.MouseEvent<SVGSVGElement>;
+export interface Point {
+  x: number;
+  y: number;
+}
 
-/**
- * Get the pointer position in SVG *content space* (the coordinate system inside the <g transform=...>).
- */
-export function getSvgCoordinates(
-  event: SvgInputEvent,
-  svgElement: SVGSVGElement,
-  panX: number,
-  panY: number,
-  zoom: number
-): { x: number; y: number } {
-  const pt = svgElement.createSVGPoint();
-  pt.x = event.clientX;
-  pt.y = event.clientY;
-
-  const ctm = svgElement.getScreenCTM();
-
-  // Fallback if getScreenCTM fails
-  if (!ctm) {
-    const rect = svgElement.getBoundingClientRect();
-    const rootX = event.clientX - rect.left;
-    const rootY = event.clientY - rect.top;
-
-    return {
-      x: (rootX - panX) / zoom,
-      y: (rootY - panY) / zoom,
-    };
-  }
-
-  // root-space SVG coords
-  const root = pt.matrixTransform(ctm.inverse());
-
-  // convert root-space -> content-space (inverse of <g transform="translate(pan) scale(zoom)">)
+export function getSvgCoordinates(root: Point, view: AppState): Point {
   return {
-    x: (root.x - panX) / zoom,
-    y: (root.y - panY) / zoom,
+    x: (root.x - view.panX) / view.zoom,
+    y: (root.y - view.panY) / view.zoom,
+  };
+}
+
+/** Both anchors are in root SVG units, including the viewBox's letterboxing. */
+export function moveViewport(view: AppState, from: Point, to: Point, zoom = view.zoom): AppState {
+  const anchor = getSvgCoordinates(from, view);
+  const nextZoom = Math.max(0.1, Math.min(8, zoom));
+  return {
+    ...view,
+    panX: to.x - anchor.x * nextZoom,
+    panY: to.y - anchor.y * nextZoom,
+    zoom: nextZoom,
   };
 }
 

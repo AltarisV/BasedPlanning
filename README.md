@@ -43,6 +43,16 @@ npm run build
 npm start
 ```
 
+### Gesture tests
+
+Build the static export and run the Playwright tests in Chromium. To use an existing browser, set `CHROMIUM_PATH` to its executable and skip the install step.
+
+```bash
+npm run build
+npx playwright install chromium
+npm run test:mobile
+```
+
 ## Features in Detail
 
 ### Room Creation
@@ -50,10 +60,11 @@ npm start
 - Default starting position at (50cm, 50cm)
 
 ### SVG Editor
-- Drag rooms to move them
-- Click to select rooms
-- Scroll to zoom in/out
-- Pan and viewport tracking
+- Tap a room or object to select it. Drag to move it and use the blue handles to resize a rectangular room.
+- Drag empty space or a locked room to pan. A middle mouse drag works anywhere on the plan.
+- Move two fingers to pan and pinch to zoom around their midpoint. Adding a second finger cancels an unfinished edit. Lift one finger to keep panning.
+- Scroll to zoom around the cursor. Zoom ranges from 10% to 800%. Tap the percentage to reset the view.
+- In measurement mode, tap two points to measure. You can pan and zoom between taps.
 
 ### Smart Snapping
 - Rooms snap to nearby edges (2cm tolerance)
@@ -66,7 +77,7 @@ npm start
 - Easy configuration via UI
 
 ### Persistence
-- Auto-saves to browser localStorage on every change
+- Saves completed edits and viewport gestures to browser localStorage
 - Manual JSON export (download floor plan)
 - Manual JSON import (load saved floor plan)
 
@@ -81,7 +92,8 @@ npm start
 - Framework-agnostic TypeScript modules:
   - **Snap.ts**: Edge detection & snapping
   - **Renderer.ts**: SVG generation
-  - **Interaction.ts**: Mouse event handling
+  - **Interaction.ts** converts pointer coordinates and anchors the viewport
+  - **Drag.ts** handles selection, dragging, snapping and resizing
   - **Scale.ts**: Unit conversion (cm ↔ px)
   - **Geometry.ts**: Math utilities
 
@@ -103,7 +115,8 @@ npm start
 │   ├── editor/
 │   │   ├── Snap.ts       # Snapping logic
 │   │   ├── Renderer.ts   # SVG rendering
-│   │   └── Interaction.ts # Mouse/drag handling
+│   │   ├── Drag.ts        # Selection, movement and resizing
+│   │   └── Interaction.ts # Pointer and viewport geometry
 │   ├── storage/
 │   │   └── localStorage.ts # Persistence
 │   └── utils/

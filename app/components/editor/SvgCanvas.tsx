@@ -4,7 +4,7 @@ import React from 'react';
 import { AppState, ExtendedDragState, MeasurePoint, WallSide, WallOpening, OpeningType, Room, ToolMode, PlacedObject, ObjectDef } from '@/src/model/types';
 import * as State from '@/src/model/state';
 import * as Snap from '@/src/editor/Snap';
-import { SCALE } from '@/app/components/constants/editor';
+import { SCALE, VIEWBOX_SIZE } from '@/app/components/constants/editor';
 import { getRoomCorners, isRoomRectangular, getEffectiveWallLengths, getRotatedBoundingBox, Point2D } from '@/src/utils/geometry';
 
 /** Distance guides for object positioning */
@@ -30,10 +30,8 @@ interface SvgCanvasProps {
   onPointerDown: (e: React.PointerEvent<SVGSVGElement>) => void;
   onPointerMove: (e: React.PointerEvent<SVGSVGElement>) => void;
   onPointerUp: (e: React.PointerEvent<SVGSVGElement>) => void;
-  onWheel: (e: React.WheelEvent<SVGSVGElement>) => void;
-  onTouchStart?: (e: React.TouchEvent<SVGSVGElement>) => void;
-  onTouchMove?: (e: React.TouchEvent<SVGSVGElement>) => void;
-  onTouchEnd?: (e: React.TouchEvent<SVGSVGElement>) => void;
+  onPointerCancel: (e: React.PointerEvent<SVGSVGElement>) => void;
+  screenScale: number;
 }
 
 // Wall rendering data type
@@ -82,8 +80,7 @@ type PolygonOpeningRenderData = {
 function calculateDistanceGuides(
   placed: PlacedObject,
   def: ObjectDef,
-  room: Room,
-  appState: AppState
+  room: Room
 ): DistanceGuide[] {
   const guides: DistanceGuide[] = [];
   
@@ -215,15 +212,15 @@ export default function SvgCanvas({
   onPointerDown,
   onPointerMove,
   onPointerUp,
-  onWheel,
-  onTouchStart,
-  onTouchMove,
-  onTouchEnd,
+  onPointerCancel,
+  screenScale,
 }: SvgCanvasProps) {
-  const isDraggingRoom = dragState && dragState.roomId !== '__pan__';
+  const pixel = 1 / ((screenScale || 0.1) * appState.zoom);
+  const isDraggingRoom = !!dragState;
 
-  // Compute wall rendering data
-  const { wallsWithoutOpenings, wallsWithOpenings, polygonWalls, polygonOpenings } = React.useMemo(() => {
+  // Wall geometry and SVG elements stay unchanged during viewport and furniture gestures.
+  const wallFill = '#8b7355';
+  const walls = React.useMemo(() => {
     const wallsWithoutOpenings: WallRenderData[] = [];
     const wallsWithOpenings: WallRenderData[] = [];
     const polygonWalls: PolygonWallRenderData[] = [];
@@ -456,12 +453,57 @@ export default function SvgCanvas({
       });
     });
     
-    return { wallsWithoutOpenings, wallsWithOpenings, polygonWalls, polygonOpenings };
-  }, [appState]);
+    return (
+      <>
+        {/* Walls without openings first (lower z-index) */}
+        {wallsWithoutOpenings.map(renderWall)}
+        {/* Walls with openings last (higher z-index) */}
+        {wallsWithOpenings.map(renderWall)}
+        {/* Polygon walls for non-rectangular rooms */}
+        {polygonWalls.map((pw) => {
+          const S = SCALE;
+          const points = `${pw.innerStart.x * S},${pw.innerStart.y * S} ${pw.innerEnd.x * S},${pw.innerEnd.y * S} ${pw.outerEnd.x * S},${pw.outerEnd.y * S} ${pw.outerStart.x * S},${pw.outerStart.y * S}`;
+          return (
+            <polygon
+              key={pw.key}
+              points={points}
+              fill={wallFill}
+              opacity="0.6"
+              pointerEvents="none"
+            />
+          );
+        })}
+        {/* Openings in polygon walls */}
+        {polygonOpenings.map((po) => {
+          const S = SCALE;
+          const isDoor = po.type === 'door';
+          const isPassage = po.type === 'passage';
+          const isDoorLike = isDoor || isPassage;
+          const openingColor = isDoorLike ? (isPassage ? '#94a3b8' : '#4ade80') : '#38bdf8';
+          const strokePattern = isDoorLike ? '8,4' : '4,2';
+          // Background fill for the opening gap
+          const bgPoints = `${po.innerStart.x * S},${po.innerStart.y * S} ${po.innerEnd.x * S},${po.innerEnd.y * S} ${po.outerEnd.x * S},${po.outerEnd.y * S} ${po.outerStart.x * S},${po.outerStart.y * S}`;
+          // Dashed line along the middle of the opening
+          const midStart = { x: (po.innerStart.x + po.outerStart.x) / 2 * S, y: (po.innerStart.y + po.outerStart.y) / 2 * S };
+          const midEnd = { x: (po.innerEnd.x + po.outerEnd.x) / 2 * S, y: (po.innerEnd.y + po.outerEnd.y) / 2 * S };
+          return (
+            <React.Fragment key={po.key}>
+              <polygon points={bgPoints} fill={isDoorLike ? '#f8fafc' : '#e0f2fe'} pointerEvents="none" />
+              <line x1={midStart.x} y1={midStart.y} x2={midEnd.x} y2={midEnd.y} stroke={openingColor} strokeWidth={isDoorLike ? 3 : 4} strokeDasharray={strokePattern} pointerEvents="none" />
+              {!isDoorLike && (
+                <>
+                  <line x1={po.innerStart.x * S} y1={po.innerStart.y * S} x2={po.outerStart.x * S} y2={po.outerStart.y * S} stroke={openingColor} strokeWidth={2} pointerEvents="none" />
+                  <line x1={po.innerEnd.x * S} y1={po.innerEnd.y * S} x2={po.outerEnd.x * S} y2={po.outerEnd.y * S} stroke={openingColor} strokeWidth={2} pointerEvents="none" />
+                </>
+              )}
+            </React.Fragment>
+          );
+        })}
+      </>
+    );
+  }, [appState.rooms, appState.wallOpenings, appState.globalWallThicknessCm]);
 
-  const wallFill = '#8b7355';
-
-  const renderWall = (wall: WallRenderData) => {
+  function renderWall(wall: WallRenderData) {
     if (wall.openings.length === 0) {
       return (
         <rect
@@ -611,9 +653,12 @@ export default function SvgCanvas({
     }
     
     return <React.Fragment key={wall.key}>{segments}</React.Fragment>;
-  };
+  }
 
-  return (
+  const guides = getDistanceGuides(appState, dragState);
+  // If a label cannot fit between the furniture and the wall, keep all values clear of the plan.
+  const compact = guides.some(g => g.distanceCm * SCALE < pixel * (g.lineY1 === g.lineY2 ? 72 : 32));
+  const canvas = (
     <svg
       ref={svgRef}
       width="100%"
@@ -623,14 +668,10 @@ export default function SvgCanvas({
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-      onPointerLeave={onPointerUp}
-      onWheel={onWheel}
-      onTouchStart={onTouchStart}
-      onTouchMove={onTouchMove}
-      onTouchEnd={onTouchEnd}
+      onPointerCancel={onPointerCancel}
+      onLostPointerCapture={onPointerCancel}
       onContextMenu={(e) => e.preventDefault()}
-      viewBox="0 0 10000 10000"
+      viewBox={`0 0 ${VIEWBOX_SIZE} ${VIEWBOX_SIZE}`}
       preserveAspectRatio="xMidYMid meet"
     >
       <g transform={`translate(${appState.panX} ${appState.panY}) scale(${appState.zoom})`}>
@@ -646,63 +687,26 @@ export default function SvgCanvas({
         <rect width="10000" height="10000" fill="url(#grid)" />
         <rect width="10000" height="10000" fill="url(#gridLarge)" />
 
-        {/* Walls without openings first (lower z-index) */}
-        {wallsWithoutOpenings.map(renderWall)}
-        {/* Walls with openings last (higher z-index) */}
-        {wallsWithOpenings.map(renderWall)}
-        {/* Polygon walls for non-rectangular rooms */}
-        {polygonWalls.map((pw) => {
-          const S = SCALE;
-          const points = `${pw.innerStart.x * S},${pw.innerStart.y * S} ${pw.innerEnd.x * S},${pw.innerEnd.y * S} ${pw.outerEnd.x * S},${pw.outerEnd.y * S} ${pw.outerStart.x * S},${pw.outerStart.y * S}`;
-          return (
-            <polygon
-              key={pw.key}
-              points={points}
-              fill={wallFill}
-              opacity="0.6"
-              pointerEvents="none"
-            />
-          );
-        })}
-        {/* Openings in polygon walls */}
-        {polygonOpenings.map((po) => {
-          const S = SCALE;
-          const isDoor = po.type === 'door';
-          const isPassage = po.type === 'passage';
-          const isDoorLike = isDoor || isPassage;
-          const openingColor = isDoorLike ? (isPassage ? '#94a3b8' : '#4ade80') : '#38bdf8';
-          const strokePattern = isDoorLike ? '8,4' : '4,2';
-          // Background fill for the opening gap
-          const bgPoints = `${po.innerStart.x * S},${po.innerStart.y * S} ${po.innerEnd.x * S},${po.innerEnd.y * S} ${po.outerEnd.x * S},${po.outerEnd.y * S} ${po.outerStart.x * S},${po.outerStart.y * S}`;
-          // Dashed line along the middle of the opening
-          const midStart = { x: (po.innerStart.x + po.outerStart.x) / 2 * S, y: (po.innerStart.y + po.outerStart.y) / 2 * S };
-          const midEnd = { x: (po.innerEnd.x + po.outerEnd.x) / 2 * S, y: (po.innerEnd.y + po.outerEnd.y) / 2 * S };
-          return (
-            <React.Fragment key={po.key}>
-              <polygon points={bgPoints} fill={isDoorLike ? '#f8fafc' : '#e0f2fe'} pointerEvents="none" />
-              <line x1={midStart.x} y1={midStart.y} x2={midEnd.x} y2={midEnd.y} stroke={openingColor} strokeWidth={isDoorLike ? 3 : 4} strokeDasharray={strokePattern} pointerEvents="none" />
-              {!isDoorLike && (
-                <>
-                  <line x1={po.innerStart.x * S} y1={po.innerStart.y * S} x2={po.outerStart.x * S} y2={po.outerStart.y * S} stroke={openingColor} strokeWidth={2} pointerEvents="none" />
-                  <line x1={po.innerEnd.x * S} y1={po.innerEnd.y * S} x2={po.outerEnd.x * S} y2={po.outerEnd.y * S} stroke={openingColor} strokeWidth={2} pointerEvents="none" />
-                </>
-              )}
-            </React.Fragment>
-          );
-        })}
+        {walls}
 
         {/* Rooms */}
         {appState.rooms.map((room) => (
           <RoomElement
             key={room.id}
             room={room}
-            appState={appState}
-            dragState={dragState}
+            pixel={pixel}
+            selected={appState.selectedRoomIds.includes(room.id)}
+            draggingThis={dragState?.roomId === room.id}
           />
         ))}
 
         {/* Placed objects - rendered after all rooms so they're always on top and clickable */}
-        <PlacedObjectsLayer appState={appState} dragState={dragState} />
+        <PlacedObjectsLayer
+          placedObjects={appState.placedObjects}
+          objectDefs={appState.objectDefs}
+          selectedObjectId={appState.selectedObjectId}
+          draggingId={dragState?.targetType === 'placed' ? dragState.roomId : undefined}
+        />
 
         {/* Snap indicators */}
         {snap?.snappedX && (
@@ -713,17 +717,17 @@ export default function SvgCanvas({
         )}
 
         {/* Distance guides when dragging an object */}
-        <DistanceGuides appState={appState} dragState={dragState} zoom={appState.zoom} />
+        <DistanceGuides guides={guides} compact={compact} pixel={pixel} />
 
         {/* Measurement tool */}
         {measurePoints.length > 0 && (
           <>
-            <circle cx={measurePoints[0].xCm * SCALE} cy={measurePoints[0].yCm * SCALE} r={8 / appState.zoom} fill="#f59e0b" stroke="#fff" strokeWidth={2 / appState.zoom} pointerEvents="none" />
+            <circle cx={measurePoints[0].xCm * SCALE} cy={measurePoints[0].yCm * SCALE} r={5 * pixel} fill="#f59e0b" stroke="#fff" strokeWidth={1.5 * pixel} pointerEvents="none" />
             {measurePoints.length === 2 && (
               <>
-                <line x1={measurePoints[0].xCm * SCALE} y1={measurePoints[0].yCm * SCALE} x2={measurePoints[1].xCm * SCALE} y2={measurePoints[1].yCm * SCALE} stroke="#f59e0b" strokeWidth={3 / appState.zoom} strokeDasharray={`${10 / appState.zoom},${5 / appState.zoom}`} pointerEvents="none" />
-                <circle cx={measurePoints[1].xCm * SCALE} cy={measurePoints[1].yCm * SCALE} r={8 / appState.zoom} fill="#f59e0b" stroke="#fff" strokeWidth={2 / appState.zoom} pointerEvents="none" />
-                <text x={(measurePoints[0].xCm + measurePoints[1].xCm) / 2 * SCALE} y={(measurePoints[0].yCm + measurePoints[1].yCm) / 2 * SCALE - 15 / appState.zoom} textAnchor="middle" fontSize={16 / appState.zoom} fill="#f59e0b" fontWeight="bold" pointerEvents="none">
+                <line x1={measurePoints[0].xCm * SCALE} y1={measurePoints[0].yCm * SCALE} x2={measurePoints[1].xCm * SCALE} y2={measurePoints[1].yCm * SCALE} stroke="#f59e0b" strokeWidth={2 * pixel} strokeDasharray={`${6 * pixel},${4 * pixel}`} pointerEvents="none" />
+                <circle cx={measurePoints[1].xCm * SCALE} cy={measurePoints[1].yCm * SCALE} r={5 * pixel} fill="#f59e0b" stroke="#fff" strokeWidth={1.5 * pixel} pointerEvents="none" />
+                <text x={(measurePoints[0].xCm + measurePoints[1].xCm) / 2 * SCALE} y={(measurePoints[0].yCm + measurePoints[1].yCm) / 2 * SCALE - 12 * pixel} textAnchor="middle" fontSize={13 * pixel} fill="#f59e0b" fontWeight="bold" pointerEvents="none">
                   {measureDistance?.toFixed(1)} cm
                 </text>
               </>
@@ -733,17 +737,33 @@ export default function SvgCanvas({
       </g>
     </svg>
   );
+
+  if (!compact) return canvas;
+  const arrows = { left: '←', right: '→', top: '↑', bottom: '↓' };
+  return (
+    <>
+      {canvas}
+      <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20 flex gap-3 whitespace-nowrap rounded-lg border border-orange-200 bg-white/95 px-2 py-1 text-xs tabular-nums text-orange-800 shadow-sm">
+        {guides.map(g => <span key={g.direction}>{arrows[g.direction]} {g.distanceCm.toFixed(0)} cm</span>)}
+      </div>
+    </>
+  );
 }
 
 // Room element sub-component
-function RoomElement({ room, appState, dragState }: { room: Room; appState: AppState; dragState: ExtendedDragState | null }) {
+const RoomElement = React.memo(function RoomElement({ room, pixel, selected, draggingThis }: {
+  room: Room;
+  pixel: number;
+  selected: boolean;
+  draggingThis: boolean;
+}) {
   const x = room.xCm * SCALE;
   const y = room.yCm * SCALE;
   const w = room.widthCm * SCALE;
   const h = room.heightCm * SCALE;
-  const selected = appState.selectedRoomIds.includes(room.id);
-  const draggingThis = dragState?.roomId === room.id;
-  const handleSize = 40 / appState.zoom;
+  const handleSize = Math.min(9 * pixel, w / 4, h / 4);
+  // Limit touch targets on small rooms so their center can still be dragged.
+  const hitSize = Math.min(32 * pixel, w / 2, h / 2);
 
   const isRect = isRoomRectangular(room);
   const corners = !isRect ? getRoomCorners(room) : null;
@@ -780,18 +800,21 @@ function RoomElement({ room, appState, dragState }: { room: Room; appState: AppS
       )}
 
       {/* Resize handles (only for rectangular rooms) */}
-      {selected && isRect && (
-        <>
-          <rect x={x - handleSize / 2} y={y - handleSize / 2} width={handleSize} height={handleSize} fill="#2563eb" stroke="#fff" strokeWidth={1} data-resize-handle="nw" data-room-id={room.id} style={{ cursor: 'nwse-resize' }} />
-          <rect x={x + w - handleSize / 2} y={y - handleSize / 2} width={handleSize} height={handleSize} fill="#2563eb" stroke="#fff" strokeWidth={1} data-resize-handle="ne" data-room-id={room.id} style={{ cursor: 'nesw-resize' }} />
-          <rect x={x - handleSize / 2} y={y + h - handleSize / 2} width={handleSize} height={handleSize} fill="#2563eb" stroke="#fff" strokeWidth={1} data-resize-handle="sw" data-room-id={room.id} style={{ cursor: 'nesw-resize' }} />
-          <rect x={x + w - handleSize / 2} y={y + h - handleSize / 2} width={handleSize} height={handleSize} fill="#2563eb" stroke="#fff" strokeWidth={1} data-resize-handle="se" data-room-id={room.id} style={{ cursor: 'nwse-resize' }} />
-          <rect x={x + w / 2 - handleSize / 2} y={y - handleSize / 2} width={handleSize} height={handleSize} fill="#2563eb" stroke="#fff" strokeWidth={1} data-resize-handle="n" data-room-id={room.id} style={{ cursor: 'ns-resize' }} />
-          <rect x={x + w / 2 - handleSize / 2} y={y + h - handleSize / 2} width={handleSize} height={handleSize} fill="#2563eb" stroke="#fff" strokeWidth={1} data-resize-handle="s" data-room-id={room.id} style={{ cursor: 'ns-resize' }} />
-          <rect x={x - handleSize / 2} y={y + h / 2 - handleSize / 2} width={handleSize} height={handleSize} fill="#2563eb" stroke="#fff" strokeWidth={1} data-resize-handle="w" data-room-id={room.id} style={{ cursor: 'ew-resize' }} />
-          <rect x={x + w - handleSize / 2} y={y + h / 2 - handleSize / 2} width={handleSize} height={handleSize} fill="#2563eb" stroke="#fff" strokeWidth={1} data-resize-handle="e" data-room-id={room.id} style={{ cursor: 'ew-resize' }} />
-        </>
-      )}
+      {selected && !room.locked && isRect && [
+        { handle: 'nw', cx: x, cy: y, cursor: 'nwse-resize' },
+        { handle: 'ne', cx: x + w, cy: y, cursor: 'nesw-resize' },
+        { handle: 'sw', cx: x, cy: y + h, cursor: 'nesw-resize' },
+        { handle: 'se', cx: x + w, cy: y + h, cursor: 'nwse-resize' },
+        { handle: 'n', cx: x + w / 2, cy: y, cursor: 'ns-resize' },
+        { handle: 's', cx: x + w / 2, cy: y + h, cursor: 'ns-resize' },
+        { handle: 'w', cx: x, cy: y + h / 2, cursor: 'ew-resize' },
+        { handle: 'e', cx: x + w, cy: y + h / 2, cursor: 'ew-resize' },
+      ].map(({ handle, cx, cy, cursor }) => (
+        <g key={handle} data-resize-handle={handle} data-room-id={room.id} style={{ cursor }}>
+          <rect x={cx - hitSize / 2} y={cy - hitSize / 2} width={hitSize} height={hitSize} fill="transparent" className="pointer-events-none any-pointer-coarse:pointer-events-auto" />
+          <rect x={cx - handleSize / 2} y={cy - handleSize / 2} width={handleSize} height={handleSize} fill="#2563eb" stroke="#fff" strokeWidth={pixel} />
+        </g>
+      ))}
 
       {/* Corner handles for non-rectangular rooms */}
       {selected && !isRect && corners && (
@@ -820,22 +843,25 @@ function RoomElement({ room, appState, dragState }: { room: Room; appState: AppS
 
     </React.Fragment>
   );
-}
+});
 
 // Placed objects layer - renders ALL placed objects on top of all rooms for correct z-order and click handling
-function PlacedObjectsLayer({ appState, dragState }: { appState: AppState; dragState: ExtendedDragState | null }) {
+const PlacedObjectsLayer = React.memo(function PlacedObjectsLayer({
+  placedObjects, objectDefs, selectedObjectId, draggingId,
+}: Pick<AppState, 'placedObjects' | 'objectDefs' | 'selectedObjectId'> & { draggingId?: string }) {
+  const defs = React.useMemo(() => new Map(objectDefs?.map(d => [d.id, d])), [objectDefs]);
   return (
     <g>
-      {(appState.placedObjects ?? []).map((p) => {
-        const def = appState.objectDefs?.find((d) => d.id === p.defId);
+      {placedObjects?.map((p) => {
+        const def = defs.get(p.defId);
         if (!def) return null;
         const ox = p.xCm * SCALE;
         const oy = p.yCm * SCALE;
         // Use individual size if set, otherwise fall back to ObjectDef size
         const ow = (p.widthCm ?? def.widthCm) * SCALE;
         const oh = (p.heightCm ?? def.heightCm) * SCALE;
-        const draggingPlaced = dragState?.roomId === p.id && dragState?.targetType === 'placed';
-        const isSelectedObject = appState.selectedObjectId === p.id;
+        const draggingPlaced = draggingId === p.id;
+        const isSelectedObject = selectedObjectId === p.id;
         const rotation = p.rotationDeg ?? 0;
         
         // Calculate font size based on object dimensions
@@ -870,27 +896,22 @@ function PlacedObjectsLayer({ appState, dragState }: { appState: AppState; dragS
       })}
     </g>
   );
+});
+
+function getDistanceGuides(state: AppState, drag: ExtendedDragState | null): DistanceGuide[] {
+  if (drag?.targetType !== 'placed') return [];
+  const placed = state.placedObjects?.find(p => p.id === drag.roomId);
+  if (!placed) return [];
+  const def = state.objectDefs?.find(d => d.id === placed.defId);
+  const room = state.rooms.find(r => r.id === placed.roomId);
+  return def && room ? calculateDistanceGuides(placed, def, room) : [];
 }
 
-// Distance guides component - shows distances to walls when dragging objects
-function DistanceGuides({ appState, dragState, zoom }: { appState: AppState; dragState: ExtendedDragState | null; zoom: number }) {
-  // Only show when dragging a placed object
-  if (!dragState || dragState.targetType !== 'placed') return null;
-  
-  const placed = (appState.placedObjects ?? []).find(p => p.id === dragState.roomId);
-  if (!placed) return null;
-  
-  const def = appState.objectDefs?.find(d => d.id === placed.defId);
-  if (!def) return null;
-  
-  const room = appState.rooms.find(r => r.id === placed.roomId);
-  if (!room) return null;
-  
-  const guides = calculateDistanceGuides(placed, def, room, appState);
-  
-  // Scale factor - viewBox is 10000, so we need larger values
-  // Multiply by ~10 to match HTML overlay label sizes
-  const s = 10 / zoom;
+function DistanceGuides({ guides, compact, pixel }: { guides: DistanceGuide[]; compact: boolean; pixel: number }) {
+  if (!guides.length) return null;
+  const s = pixel;
+  const cap = (compact ? 4 : 10) * s;
+  const stroke = (compact ? 1 : 2) * s;
   
   return (
     <g pointerEvents="none">
@@ -903,44 +924,46 @@ function DistanceGuides({ appState, dragState, zoom }: { appState: AppState; dra
             x2={guide.lineX2}
             y2={guide.lineY2}
             stroke="#ea580c"
-            strokeWidth={2 * s}
+            strokeWidth={stroke}
           />
           {/* End caps */}
           {guide.direction === 'left' || guide.direction === 'right' ? (
             <>
-              <line x1={guide.lineX1} y1={guide.lineY1 - 10 * s} x2={guide.lineX1} y2={guide.lineY1 + 10 * s} stroke="#ea580c" strokeWidth={2 * s} />
-              <line x1={guide.lineX2} y1={guide.lineY2 - 10 * s} x2={guide.lineX2} y2={guide.lineY2 + 10 * s} stroke="#ea580c" strokeWidth={2 * s} />
+              <line x1={guide.lineX1} y1={guide.lineY1 - cap} x2={guide.lineX1} y2={guide.lineY1 + cap} stroke="#ea580c" strokeWidth={stroke} />
+              <line x1={guide.lineX2} y1={guide.lineY2 - cap} x2={guide.lineX2} y2={guide.lineY2 + cap} stroke="#ea580c" strokeWidth={stroke} />
             </>
           ) : (
             <>
-              <line x1={guide.lineX1 - 10 * s} y1={guide.lineY1} x2={guide.lineX1 + 10 * s} y2={guide.lineY1} stroke="#ea580c" strokeWidth={2 * s} />
-              <line x1={guide.lineX2 - 10 * s} y1={guide.lineY2} x2={guide.lineX2 + 10 * s} y2={guide.lineY2} stroke="#ea580c" strokeWidth={2 * s} />
+              <line x1={guide.lineX1 - cap} y1={guide.lineY1} x2={guide.lineX1 + cap} y2={guide.lineY1} stroke="#ea580c" strokeWidth={stroke} />
+              <line x1={guide.lineX2 - cap} y1={guide.lineY2} x2={guide.lineX2 + cap} y2={guide.lineY2} stroke="#ea580c" strokeWidth={stroke} />
             </>
           )}
-          {/* Label background - same style as room/object labels */}
-          <rect
-            x={guide.labelX - 32 * s}
-            y={guide.labelY - 12 * s}
-            width={64 * s}
-            height={24 * s}
-            rx={4 * s}
-            fill="#fff"
-            fillOpacity={0.95}
-            stroke="#ea580c"
-            strokeWidth={1 * s}
-          />
-          {/* Label text - 13px like room/object labels */}
-          <text
-            x={guide.labelX}
-            y={guide.labelY + 5 * s}
-            textAnchor="middle"
-            fontSize={13 * s}
-            fill="#ea580c"
-            fontWeight="500"
-            style={{ fontFamily: 'system-ui, sans-serif' }}
-          >
-            {guide.distanceCm.toFixed(0)} cm
-          </text>
+          {!compact && (
+            <>
+              <rect
+                x={guide.labelX - 32 * s}
+                y={guide.labelY - 12 * s}
+                width={64 * s}
+                height={24 * s}
+                rx={4 * s}
+                fill="#fff"
+                fillOpacity={0.95}
+                stroke="#ea580c"
+                strokeWidth={1 * s}
+              />
+              <text
+                x={guide.labelX}
+                y={guide.labelY + 5 * s}
+                textAnchor="middle"
+                fontSize={13 * s}
+                fill="#ea580c"
+                fontWeight="500"
+                style={{ fontFamily: 'system-ui, sans-serif' }}
+              >
+                {guide.distanceCm.toFixed(0)} cm
+              </text>
+            </>
+          )}
         </React.Fragment>
       ))}
     </g>
