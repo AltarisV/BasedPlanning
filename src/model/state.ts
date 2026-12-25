@@ -5,6 +5,7 @@
 
 import { AppState, Room, WallThickness, HistoryState, WallOpening, WallSide, OpeningType, WallLengths } from './types';
 import { ObjectDef, PlacedObject } from './types';
+import { freePosition } from './placement';
 
 export function createInitialState(): AppState {
   return {
@@ -109,8 +110,9 @@ export function addRoom(
 
   return {
     ...state,
-    rooms: [...state.rooms, newRoom],
+    rooms: [...state.rooms, {...newRoom, ...freePosition(state,newRoom)}],
     selectedRoomIds: [newRoom.id],
+    selectedObjectId: undefined,
   };
 }
 
@@ -164,6 +166,8 @@ export function placeObject(
   return {
     ...state,
     placedObjects: [...(state.placedObjects ?? []), placed],
+    selectedRoomIds: [],
+    selectedObjectId: placed.id,
   };
 }
 
@@ -179,6 +183,8 @@ export function duplicatePlacedObject(state: AppState, placedId: string, offsetC
   return {
     ...state,
     placedObjects: [...(state.placedObjects ?? []), copy],
+    selectedRoomIds: [],
+    selectedObjectId: copy.id,
   };
 }
 
@@ -326,22 +332,19 @@ export function deletePlacedObject(state: AppState, placedId: string): AppState 
  * Delete a room from the state.
  */
 export function deleteRoom(state: AppState, roomId: string): AppState {
-  return {
-    ...state,
-    rooms: state.rooms.filter((r) => r.id !== roomId),
-    selectedRoomIds: state.selectedRoomIds.filter((id) => id !== roomId),
-  };
+  return deleteRooms(state, [roomId]);
 }
 
-/**
- * Delete multiple rooms from the state.
- */
 export function deleteRooms(state: AppState, roomIds: string[]): AppState {
-  const idsSet = new Set(roomIds);
+  const ids = new Set(roomIds);
+  const placedObjects = state.placedObjects?.filter(p => !ids.has(p.roomId));
   return {
     ...state,
-    rooms: state.rooms.filter((r) => !idsSet.has(r.id)),
-    selectedRoomIds: state.selectedRoomIds.filter((id) => !idsSet.has(id)),
+    rooms: state.rooms.filter(r => !ids.has(r.id)),
+    selectedRoomIds: state.selectedRoomIds.filter(id => !ids.has(id)),
+    placedObjects,
+    selectedObjectId: placedObjects?.find(p => p.id === state.selectedObjectId)?.id,
+    wallOpenings: state.wallOpenings?.filter(o => !ids.has(o.roomId)),
   };
 }
 
@@ -354,12 +357,7 @@ export function updateRoomPosition(
   xCm: number,
   yCm: number
 ): AppState {
-  return {
-    ...state,
-    rooms: state.rooms.map((r) =>
-      r.id === roomId ? { ...r, xCm, yCm } : r
-    ),
-  };
+  return moveRooms(state, [{id: roomId, xCm, yCm}]);
 }
 
 /**
@@ -528,37 +526,36 @@ export function deleteSelectedObject(state: AppState): AppState {
  */
 export function moveRooms(
   state: AppState,
-  roomMoves: Array<{ id: string; xCm: number; yCm: number }>
+  roomMoves: Array<{ id: string; xCm: number; yCm: number }>,
+  carry = true
 ): AppState {
-  const movesMap = new Map(roomMoves.map((m) => [m.id, m]));
-  return {
-    ...state,
-    rooms: state.rooms.map((r) => {
-      if (r.locked) return r; // Don't move locked rooms
-      const move = movesMap.get(r.id);
-      return move ? { ...r, xCm: move.xCm, yCm: move.yCm } : r;
-    }),
-  };
+  const moves = new Map(roomMoves.map(m => [m.id, m]));
+  const offsets = new Map<string, {dx: number; dy: number}>();
+  const rooms = state.rooms.map(r => {
+    const move = moves.get(r.id);
+    if (!move || r.locked || (move.xCm === r.xCm && move.yCm === r.yCm)) return r;
+    offsets.set(r.id, { dx: move.xCm - r.xCm, dy: move.yCm - r.yCm });
+    return { ...r, xCm: move.xCm, yCm: move.yCm };
+  });
+  if (!offsets.size) return state;
+  const placedObjects = carry ? state.placedObjects?.map(p => {
+    const delta = offsets.get(p.roomId);
+    return delta ? { ...p, xCm: p.xCm + delta.dx, yCm: p.yCm + delta.dy } : p;
+  }) : state.placedObjects;
+  return { ...state, rooms, placedObjects };
 }
 
-/**
- * Nudge selected rooms by delta (for arrow key movement).
- * Respects locked rooms - they won't be moved.
- */
-export function nudgeSelectedRooms(
-  state: AppState,
-  deltaXCm: number,
-  deltaYCm: number
-): AppState {
-  const selectedSet = new Set(state.selectedRoomIds);
-  return {
-    ...state,
-    rooms: state.rooms.map((r) =>
-      selectedSet.has(r.id) && !r.locked
-        ? { ...r, xCm: Math.max(0, r.xCm + deltaXCm), yCm: Math.max(0, r.yCm + deltaYCm) }
-        : r
-    ),
-  };
+/** Apply a single delta to the whole selection, even at the canvas boundary. */
+export function nudgeSelectedRooms(state: AppState, dx: number, dy: number, carry = true): AppState {
+  const selected = new Set(state.selectedRoomIds);
+  const rooms = state.rooms.filter(r => selected.has(r.id) && !r.locked);
+  for (const r of rooms) {
+    dx = Math.max(dx, -r.xCm);
+    dy = Math.max(dy, -r.yCm);
+  }
+  return moveRooms(state, rooms.map(r => ({
+    id: r.id, xCm: r.xCm + dx, yCm: r.yCm + dy,
+  })), carry);
 }
 
 /**

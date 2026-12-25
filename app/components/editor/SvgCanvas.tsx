@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { Grid, WallDimensions } from './PlanGuides';
 import { AppState, ExtendedDragState, MeasurePoint, WallSide, WallOpening, OpeningType, Room, ToolMode, PlacedObject, ObjectDef } from '@/src/model/types';
 import * as State from '@/src/model/state';
 import * as Snap from '@/src/editor/Snap';
@@ -32,6 +33,8 @@ interface SvgCanvasProps {
   onPointerUp: (e: React.PointerEvent<SVGSVGElement>) => void;
   onPointerCancel: (e: React.PointerEvent<SVGSVGElement>) => void;
   screenScale: number;
+  size: { width: number; height: number };
+  grid: boolean;
 }
 
 // Wall rendering data type
@@ -213,13 +216,13 @@ export default function SvgCanvas({
   onPointerMove,
   onPointerUp,
   onPointerCancel,
-  screenScale,
+  screenScale, size, grid,
 }: SvgCanvasProps) {
   const pixel = 1 / ((screenScale || 0.1) * appState.zoom);
   const isDraggingRoom = !!dragState;
 
   // Wall geometry and SVG elements stay unchanged during viewport and furniture gestures.
-  const wallFill = '#8b7355';
+  const wallFill = 'var(--wood)';
   const walls = React.useMemo(() => {
     const wallsWithoutOpenings: WallRenderData[] = [];
     const wallsWithOpenings: WallRenderData[] = [];
@@ -488,7 +491,7 @@ export default function SvgCanvas({
           const midEnd = { x: (po.innerEnd.x + po.outerEnd.x) / 2 * S, y: (po.innerEnd.y + po.outerEnd.y) / 2 * S };
           return (
             <React.Fragment key={po.key}>
-              <polygon points={bgPoints} fill={isDoorLike ? '#f8fafc' : '#e0f2fe'} pointerEvents="none" />
+              <polygon points={bgPoints} fill={isDoorLike ? 'var(--paper)' : 'var(--tint)'} pointerEvents="none" />
               <line x1={midStart.x} y1={midStart.y} x2={midEnd.x} y2={midEnd.y} stroke={openingColor} strokeWidth={isDoorLike ? 3 : 4} strokeDasharray={strokePattern} pointerEvents="none" />
               {!isDoorLike && (
                 <>
@@ -547,7 +550,7 @@ export default function SvgCanvas({
       const strokePattern = isDoorLike ? '8,4' : '4,2';
       
       if (wall.isHorizontal) {
-        segments.push(<rect key={`${wall.key}-opening-bg-${i}`} x={wall.baseX + openingStart} y={wall.baseY} width={openingWidth} height={wall.wallHeight} fill={isDoorLike ? '#f8fafc' : '#e0f2fe'} pointerEvents="none" />);
+        segments.push(<rect key={`${wall.key}-opening-bg-${i}`} x={wall.baseX + openingStart} y={wall.baseY} width={openingWidth} height={wall.wallHeight} fill={isDoorLike ? 'var(--paper)' : 'var(--tint)'} pointerEvents="none" />);
         segments.push(<line key={`${wall.key}-opening-${i}`} x1={wall.baseX + openingStart} y1={wall.baseY + wall.wallHeight / 2} x2={wall.baseX + openingStart + openingWidth} y2={wall.baseY + wall.wallHeight / 2} stroke={openingColor} strokeWidth={isDoorLike ? 3 : 4} strokeDasharray={strokePattern} pointerEvents="none" />);
         // Window: add small vertical lines at edges to indicate frame
         if (!isDoorLike) {
@@ -555,7 +558,7 @@ export default function SvgCanvas({
           segments.push(<line key={`${wall.key}-win-right-${i}`} x1={wall.baseX + openingStart + openingWidth} y1={wall.baseY} x2={wall.baseX + openingStart + openingWidth} y2={wall.baseY + wall.wallHeight} stroke={openingColor} strokeWidth={2} pointerEvents="none" />);
         }
       } else {
-        segments.push(<rect key={`${wall.key}-opening-bg-${i}`} x={wall.baseX} y={wall.baseY + openingStart} width={wall.wallWidth} height={openingWidth} fill={isDoorLike ? '#f8fafc' : '#e0f2fe'} pointerEvents="none" />);
+        segments.push(<rect key={`${wall.key}-opening-bg-${i}`} x={wall.baseX} y={wall.baseY + openingStart} width={wall.wallWidth} height={openingWidth} fill={isDoorLike ? 'var(--paper)' : 'var(--tint)'} pointerEvents="none" />);
         segments.push(<line key={`${wall.key}-opening-${i}`} x1={wall.baseX + wall.wallWidth / 2} y1={wall.baseY + openingStart} x2={wall.baseX + wall.wallWidth / 2} y2={wall.baseY + openingStart + openingWidth} stroke={openingColor} strokeWidth={isDoorLike ? 3 : 4} strokeDasharray={strokePattern} pointerEvents="none" />);
         // Window: add small horizontal lines at edges to indicate frame
         if (!isDoorLike) {
@@ -675,18 +678,6 @@ export default function SvgCanvas({
       preserveAspectRatio="xMidYMid meet"
     >
       <g transform={`translate(${appState.panX} ${appState.panY}) scale(${appState.zoom})`}>
-        {/* Background grid */}
-        <defs>
-          <pattern id="grid" width="50" height="50" patternUnits="userSpaceOnUse">
-            <path d="M 50 0 L 0 0 0 50" fill="none" stroke="#e2e8f0" strokeWidth="0.5" />
-          </pattern>
-          <pattern id="gridLarge" width="250" height="250" patternUnits="userSpaceOnUse">
-            <path d="M 250 0 L 0 0 0 250" fill="none" stroke="#cbd5e1" strokeWidth="0.5" />
-          </pattern>
-        </defs>
-        <rect width="10000" height="10000" fill="url(#grid)" />
-        <rect width="10000" height="10000" fill="url(#gridLarge)" />
-
         {walls}
 
         {/* Rooms */}
@@ -700,6 +691,11 @@ export default function SvgCanvas({
           />
         ))}
 
+        {grid && <Grid state={appState} size={size} pixel={pixel}/>}
+        {toolMode !== 'measure' && appState.rooms.map(room => appState.selectedRoomIds.includes(room.id) &&
+          <WallDimensions key={room.id} room={room} thickness={appState.globalWallThicknessCm} pixel={pixel}/>
+        )}
+
         {/* Placed objects - rendered after all rooms so they're always on top and clickable */}
         <PlacedObjectsLayer
           placedObjects={appState.placedObjects}
@@ -710,10 +706,10 @@ export default function SvgCanvas({
 
         {/* Snap indicators */}
         {snap?.snappedX && (
-          <line x1={(snap.xGuideCm ?? snap.xCm)! * SCALE} y1="0" x2={(snap.xGuideCm ?? snap.xCm)! * SCALE} y2="10000" stroke="#ec4899" strokeWidth="1" strokeDasharray="4,4" opacity="0.6" pointerEvents="none" />
+          <line x1={(snap.xGuideCm ?? snap.xCm)! * SCALE} y1="0" x2={(snap.xGuideCm ?? snap.xCm)! * SCALE} y2="10000" stroke="#ec4899" vectorEffect="non-scaling-stroke" strokeWidth="1" strokeDasharray="4,4" opacity="0.8" pointerEvents="none" />
         )}
         {snap?.snappedY && (
-          <line x1="0" y1={(snap.yGuideCm ?? snap.yCm)! * SCALE} x2="10000" y2={(snap.yGuideCm ?? snap.yCm)! * SCALE} stroke="#ec4899" strokeWidth="1" strokeDasharray="4,4" opacity="0.6" pointerEvents="none" />
+          <line x1="0" y1={(snap.yGuideCm ?? snap.yCm)! * SCALE} x2="10000" y2={(snap.yGuideCm ?? snap.yCm)! * SCALE} stroke="#ec4899" vectorEffect="non-scaling-stroke" strokeWidth="1" strokeDasharray="4,4" opacity="0.8" pointerEvents="none" />
         )}
 
         {/* Distance guides when dragging an object */}
@@ -743,7 +739,7 @@ export default function SvgCanvas({
   return (
     <>
       {canvas}
-      <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20 flex gap-3 whitespace-nowrap rounded-lg border border-orange-200 bg-white/95 px-2 py-1 text-xs tabular-nums text-orange-800 shadow-sm">
+      <div className="distances floating">
         {guides.map(g => <span key={g.direction}>{arrows[g.direction]} {g.distanceCm.toFixed(0)} cm</span>)}
       </div>
     </>
@@ -773,9 +769,9 @@ const RoomElement = React.memo(function RoomElement({ room, pixel, selected, dra
     ? `${corners.nw.x * SCALE},${corners.nw.y * SCALE} ${corners.ne.x * SCALE},${corners.ne.y * SCALE} ${corners.se.x * SCALE},${corners.se.y * SCALE} ${corners.sw.x * SCALE},${corners.sw.y * SCALE}`
     : '';
 
-  const fillColor = selected ? 'rgba(37, 99, 235, 0.1)' : 'rgba(229, 231, 235, 0.5)';
-  const strokeColor = selected ? '#2563eb' : '#d1d5db';
-  const strokeWidth = selected ? 3 : 2;
+  const fillColor = selected ? 'var(--selected)' : 'var(--floor)';
+  const strokeColor = selected ? 'var(--accent)' : 'var(--edge)';
+  const strokeWidth = (selected ? 1.5 : 1) * pixel;
 
   return (
     <React.Fragment>
@@ -864,33 +860,9 @@ const PlacedObjectsLayer = React.memo(function PlacedObjectsLayer({
         const isSelectedObject = selectedObjectId === p.id;
         const rotation = p.rotationDeg ?? 0;
         
-        // Calculate font size based on object dimensions
-        const minDim = Math.min(ow, oh);
-        const maxFontSize = 6;
-        const minFontSize = 2;
-        const calculatedFontSize = Math.min(maxFontSize, Math.max(minFontSize, minDim * 0.12));
-        
-        const estimatedTextWidth = def.name.length * calculatedFontSize * 0.6;
-        const textFits = estimatedTextWidth < ow * 0.9;
-        
-        let displayText = def.name;
-        if (!textFits && ow > 15) {
-          const maxChars = Math.floor((ow * 0.85) / (calculatedFontSize * 0.6));
-          if (maxChars >= 2) {
-            displayText = def.name.slice(0, maxChars - 1) + '…';
-          } else {
-            displayText = '';
-          }
-        }
-        
-        const showText = minDim >= 15 && displayText.length > 0;
-        
         return (
           <g key={p.id} data-placed-id={p.id} transform={`rotate(${rotation} ${ox + ow / 2} ${oy + oh / 2})`} style={{ cursor: draggingPlaced ? 'grabbing' : 'grab' }}>
-            <rect x={ox} y={oy} width={ow} height={oh} fill={isSelectedObject ? "#93c5fd" : "#c7e1ff"} stroke={isSelectedObject ? "#2563eb" : "#0369a1"} strokeWidth={isSelectedObject ? 2 : 1} />
-            {showText && (
-              <text x={ox + ow/2} y={oy + oh/2} textAnchor="middle" dominantBaseline="middle" fontSize={calculatedFontSize} pointerEvents="none" fill="#023047">{displayText}</text>
-            )}
+            <rect x={ox} y={oy} width={ow} height={oh} fill={isSelectedObject ? "var(--chosen)" : "var(--chair)"} stroke={isSelectedObject ? "var(--accent)" : "#3774a0"} vectorEffect="non-scaling-stroke" strokeWidth={isSelectedObject ? 2 : 1} />
           </g>
         );
       })}

@@ -30,7 +30,7 @@ export function getSvgCoordinates(root: Point, view: AppState): Point {
 /** Both anchors are in root SVG units, including the viewBox's letterboxing. */
 export function moveViewport(view: AppState, from: Point, to: Point, zoom = view.zoom): AppState {
   const anchor = getSvgCoordinates(from, view);
-  const nextZoom = Math.max(0.1, Math.min(8, zoom));
+  const nextZoom = Math.max(Math.min(0.1, view.zoom), Math.min(8, zoom));
   return {
     ...view,
     panX: to.x - anchor.x * nextZoom,

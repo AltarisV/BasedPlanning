@@ -12,6 +12,9 @@
 
 import { Room } from '../model/types';
 
+export const GRID_CM = 10;
+export const toGrid = (cm: number) => Math.round(cm / GRID_CM) * GRID_CM;
+
 export const SNAP_TOLERANCE_CM = 2;
 export const WALL_SNAP_TOLERANCE_CM = 15; // Larger tolerance for wall-overlap snapping (intended behavior)
 

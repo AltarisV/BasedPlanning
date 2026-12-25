@@ -10,12 +10,14 @@ const STORAGE_KEY = 'basedplanning_app_state';
 /**
  * Save app state to localStorage.
  */
-export function saveState(state: AppState): void {
+export function saveState(state: AppState): boolean {
   try {
     const json = JSON.stringify(state);
     localStorage.setItem(STORAGE_KEY, json);
+    return true;
   } catch (error) {
     console.error('Failed to save state to localStorage:', error);
+    return false;
   }
 }
 
@@ -77,6 +79,11 @@ export function importStateFromJson(file: File): Promise<AppState> {
       try {
         const json = event.target?.result as string;
         const parsed = JSON.parse(json) as AppState;
+        if (!Array.isArray(parsed.rooms) || !parsed.rooms.every(r => r && typeof r.name === 'string' &&
+            typeof r.id === 'string' && [r.xCm,r.yCm,r.widthCm,r.heightCm].every(Number.isFinite) &&
+            r.widthCm > 0 && r.heightCm > 0) ||
+            ![parsed.placedObjects, parsed.objectDefs, parsed.wallOpenings, parsed.selectedRoomIds]
+              .every(items => items === undefined || Array.isArray(items))) throw new Error('Invalid plan');
         resolve(parsed);
       } catch (error) {
         reject(new Error('Invalid JSON file'));

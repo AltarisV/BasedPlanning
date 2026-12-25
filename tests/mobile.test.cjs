@@ -17,8 +17,8 @@ const initial = {
   wallOpenings: [],
 };
 
-async function editor(t, width = 390, height = 844, mobile = true) {
-  const page = await browser.newPage({ viewport: { width, height }, hasTouch: mobile, isMobile: mobile });
+async function editor(t, width = 390, height = 844, mobile = true, locale = "en-US", seed = initial) {
+  const page = await browser.newPage({ viewport: { width, height }, hasTouch: mobile, isMobile: mobile, locale });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   t.after(async () => {
@@ -33,11 +33,12 @@ async function editor(t, width = 390, height = 844, mobile = true) {
     return route.fulfill({ path: path.join(__dirname, '../out', file) });
   });
   await page.addInitScript(seed => {
-    localStorage.setItem('basedplanning_app_state', JSON.stringify(seed));
-  }, initial);
+    if (!localStorage.getItem('basedplanning_app_state')) localStorage.setItem('basedplanning_app_state', JSON.stringify(seed));
+  }, seed);
   await page.goto(url);
+  page.setDefaultTimeout(4500);
   const room = page.locator('rect[data-room-id="room"]');
-  await room.waitFor();
+  await page.locator('.drawing > svg').waitFor();
   const cdp = await page.context().newCDPSession(page);
   const touch = (type, ...points) => cdp.send('Input.dispatchTouchEvent', {
     type, touchPoints: points.map(([x, y, id = 1]) => ({ x, y, id })),
@@ -57,13 +58,14 @@ for (const [width, height] of [[390, 844], [844, 390]]) {
   test(`one-to-one pan and anchored pinch at ${width}x${height}`, async t => {
     const { room, touch, settle, saved } = await editor(t, width, height);
     const start = await room.boundingBox();
-    await touch('touchStart', [80, 310]);
-    await touch('touchMove', [180, 260]);
+    const fitted = await saved();
+    await touch('touchStart', [20, 310]);
+    await touch('touchMove', [120, 260]);
     await settle();
     const panned = await room.boundingBox();
     closeTo(panned.x, start.x + 100);
     closeTo(panned.y, start.y - 50);
-    assert.equal((await saved()).panX, initial.panX);
+    assert.equal((await saved()).panX, fitted.panX);
     await touch('touchEnd');
     await settle();
 
@@ -74,10 +76,11 @@ for (const [width, height] of [[390, 844], [844, 390]]) {
     await touch('touchEnd');
     await settle();
     const zoomed = await room.boundingBox();
-    closeTo(zoomed.x + (x + 50 - panned.x) * 1.5, x + 50);
-    closeTo(zoomed.y + (y - panned.y) * 1.5, y + 10);
+    // Check geometry at the center, independent of the constant-width outline.
+    closeTo(zoomed.x + zoomed.width/2, x+50 + (panned.x+panned.width/2-x-50)*1.5);
+    closeTo(zoomed.y + zoomed.height/2, y+10 + (panned.y+panned.height/2-y)*1.5);
     const state = await saved();
-    closeTo(state.zoom, 1.5);
+    closeTo(state.zoom, fitted.zoom * 1.5);
     assert.deepEqual(state.rooms, initial.rooms);
     assert.deepEqual(state.selectedRoomIds, initial.selectedRoomIds);
   });
@@ -110,12 +113,12 @@ test('resize from the padded target uses only the finger delta and is undoable o
   const y = Math.round(start.y + start.height + 8);
   await touch('touchStart', [x, y]);
   await touch('touchMove', [x + 20, y + 10]);
-  await touch('touchMove', [x + 45, y + 35]);
+  await touch('touchMove', [x - 45, y + 35]);
   await touch('touchEnd');
   await settle();
   const resized = await room.boundingBox();
   closeTo(resized.x, start.x);
-  closeTo(resized.width, start.width + 45);
+  closeTo(resized.width, start.width - 45);
   closeTo(resized.height, start.height + 35);
   await page.keyboard.press('Control+z');
   await settle();
@@ -135,7 +138,10 @@ test('cancellation discards an object preview and the next tap still selects it'
   await touch('touchStart', [x, y]);
   await touch('touchMove', [x + 20, y + 12]);
   await settle();
-  closeTo((await item.boundingBox()).x, start.x + 20);
+  // Selection thickens the outline. Check translation at the center on both axes.
+  const preview = await item.boundingBox();
+  closeTo(preview.x + preview.width/2, start.x + start.width/2 + 20);
+  closeTo(preview.y + preview.height/2, start.y + start.height/2 + 12);
   await touch('touchCancel');
   await settle();
   closeTo((await item.boundingBox()).x, start.x);
@@ -175,9 +181,10 @@ test('locking a room allows a one-finger pan over it and the percentage resets t
   await settle();
   closeTo((await room.boundingBox()).x, start.x + 70);
   assert.equal((await saved()).rooms[0].xCm, initial.rooms[0].xCm);
+  const fitted = await saved();
   await page.getByLabel('Zoom in').tap();
   await settle();
-  closeTo((await saved()).zoom, 1.2);
+  closeTo((await saved()).zoom, fitted.zoom + 0.2);
   await page.getByTitle('Reset view', { exact: true }).tap();
   await settle();
   const { panX, panY, zoom } = await saved();
@@ -213,8 +220,9 @@ test('desktop middle-drag and wheel preserve the room and zoom around the cursor
   const panned = await room.boundingBox();
   closeTo(panned.x, start.x + 75);
   closeTo(panned.y, start.y + 25);
+  const beforeZoom = (await saved()).zoom;
   await page.mouse.wheel(0, -100);
-  await page.waitForFunction(() => JSON.parse(localStorage.getItem('basedplanning_app_state')).zoom > 1);
+  await page.waitForFunction(z => JSON.parse(localStorage.getItem('basedplanning_app_state')).zoom > z, beforeZoom);
   const zoomed = await room.boundingBox();
   closeTo(zoomed.x + (x - start.x) * 1.1, x + 75);
   closeTo(zoomed.y + (y - start.y) * 1.1, y + 25);
@@ -222,4 +230,232 @@ test('desktop middle-drag and wheel preserve the room and zoom around the cursor
   await page.mouse.click(x + 75, y + 25, { button: 'left' });
   await settle();
   assert.deepEqual((await saved()).selectedRoomIds, ['room']);
+});
+
+test('a saved plan is fitted on load, on request and on reload without modifying its geometry', async t => {
+  const seed = { ...initial, panX: -60000, zoom: 7,
+    rooms: [...initial.rooms, { ...initial.rooms[0], id:'two', xCm:3200, yCm:1400 }],
+    placedObjects: [{...initial.placedObjects[0], xCm:4000, rotationDeg:45}] };
+  const { page, room, settle, saved } = await editor(t,390,844,true,'en-GB',seed);
+  const start = await room.boundingBox();
+  const item = await page.locator('[data-placed-id="item"]').boundingBox();
+  assert.ok(start.x >= 30 && item.x + item.width <= 360);
+  assert.ok(item.x + item.width - start.x > 280);
+  await page.getByTitle('Reset view').tap();
+  await settle();
+  assert.equal((await saved()).zoom,1);
+  await page.getByTitle('Fit plan').tap();
+  await settle();
+  closeTo((await room.boundingBox()).x,start.x);
+  await page.getByTitle('Reset view').tap();
+  await settle();
+  await page.reload();
+  await room.waitFor();
+  await settle();
+  closeTo((await room.boundingBox()).x,start.x);
+  assert.deepEqual((await saved()).rooms,seed.rooms);
+  assert.deepEqual((await saved()).placedObjects,seed.placedObjects);
+  assert.ok(await page.getByTitle('Undo (Ctrl+Z)').isDisabled());
+});
+
+test('German browser, synchronized dimensions and deletion with undo', async t => {
+  const seed = { ...initial, wallOpenings: [{id:'o',roomId:'room',wall:'north',type:'door',positionCm:40,widthCm:90}] };
+  const {page, room, touch, settle, saved} = await editor(t,390,844,true,'de-AT',seed);
+  const start = await room.boundingBox();
+  const x = Math.round(start.x+start.width), y = Math.round(start.y+start.height);
+  await touch('touchStart',[x,y]);
+  await touch('touchMove',[x-30,y-20]);
+  await touch('touchEnd');
+  await settle();
+  const resized = (await saved()).rooms[0];
+  assert.ok(resized.widthCm < 500);
+  await page.getByTitle('Eigenschaften',{exact:true}).tap();
+  const sheet = page.getByRole('dialog',{name:'Eigenschaften'});
+  assert.equal(await page.locator('html').getAttribute('lang'),'de');
+  closeTo(Number(await sheet.locator('input[type=number]').first().inputValue()), resized.widthCm);
+  const depth = sheet.getByLabel('Tiefe', {exact:false}).first();
+  await depth.fill('450');
+  await depth.blur();
+  await settle();
+  const changed = await saved();
+  assert.equal(changed.rooms[0].heightCm,450);
+  assert.equal(changed.rooms[0].widthCm,resized.widthCm);
+  page.once('dialog',d=>d.accept());
+  await sheet.getByText('Raum löschen',{exact:true}).tap();
+  await settle();
+  const removed = await saved();
+  assert.equal(removed.rooms.length+removed.wallOpenings.length+removed.placedObjects.length,0);
+  assert.equal(removed.objectDefs.length,1);
+  await page.getByTitle('Rückgängig (Strg+Z)').tap();
+  await settle();
+  assert.deepEqual((await saved()).placedObjects,initial.placedObjects);
+  assert.deepEqual((await saved()).wallOpenings,seed.wallOpenings);
+});
+
+test('room actions duplicate contents into free space and long press selects multiple rooms', async t => {
+  const seed = {...initial, wallOpenings:[{id:'door',roomId:'room',wall:'north',type:'door',widthCm:90,positionCm:40}]};
+  const {page,room,touch,settle,saved}=await editor(t,390,844,true,'en-US',seed);
+  await page.getByTitle('Duplicate selection').tap();
+  await settle();
+  const copy = await saved();
+  assert.equal(copy.rooms.length,2);
+  const [a,b]=copy.rooms;
+  assert.ok(b.xCm >= a.xCm+a.widthCm || b.yCm >= a.yCm+a.heightCm);
+  assert.equal(copy.placedObjects[1].roomId,b.id);
+  assert.equal(copy.wallOpenings[1].roomId,b.id);
+  assert.notEqual(copy.wallOpenings[1].id,copy.wallOpenings[0].id);
+  const pos=await room.boundingBox();
+  const hit = [Math.round(pos.x+pos.width*0.25),Math.round(pos.y+pos.height*0.25)];
+  await touch('touchStart',hit);
+  await page.getByTitle('Done').waitFor();
+  await touch('touchEnd');
+  await settle();
+  assert.equal((await saved()).selectedRoomIds.length,2);
+  await page.touchscreen.tap(...hit);
+  await settle();
+  assert.deepEqual((await saved()).selectedRoomIds,[b.id]);
+  await page.getByTitle('Done').tap();
+  await page.getByTitle('Doors & windows',{exact:true}).tap();
+  await settle();
+  const dialog=page.getByRole('dialog');
+  const box=await dialog.boundingBox();
+  const header=await dialog.locator('.panel-header').boundingBox();
+  await touch('touchStart',[185,header.y+10]);
+  await touch('touchMove',[185,header.y-100]);
+  await touch('touchEnd');
+  await settle();
+  assert.ok((await dialog.boundingBox()).height > box.height+100);
+});
+
+test('English fallback, furniture actions, local theme and controls on a small device', async t => {
+  const {page,settle,saved}=await editor(t,320,640,true,'fr-FR');
+  assert.equal(await page.locator('html').getAttribute('lang'),'en');
+  await page.locator('[data-placed-id="item"]').tap();
+  await page.getByRole('button',{name:'Rotate 90°'}).tap();
+  await settle();
+  assert.equal((await saved()).placedObjects[0].rotationDeg,90);
+  await page.getByTitle('Move item').tap();
+  await page.getByTitle('Right',{exact:true}).tap();
+  await settle();
+  assert.equal((await saved()).placedObjects[0].xCm,301);
+  await page.getByTitle('Done').tap();
+  await page.getByTitle('Menu',{exact:true}).tap();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByText('Project settings',{exact:true}).tap();
+  await dialog.getByText('Dark mode',{exact:true}).tap();
+  await settle();
+  await page.reload();
+  await page.locator('main[data-theme=dark]').waitFor();
+  await settle();
+  assert.equal((await saved()).placedObjects[0].xCm,301);
+  assert.equal(await page.locator('.selection').evaluate(el=>el.scrollWidth <= el.clientWidth),true);
+});
+
+test('first room and adjacent rooms are fitted and the selected walls are dimensioned', async t => {
+  const {page, settle, saved} = await editor(t,320,640,true,'de-DE', { rooms: [] });
+  await page.getByText('Raum anlegen').tap();
+  const dialog = page.getByRole('dialog');
+  for (const name of ['Küche','Flur']) {
+    await dialog.getByLabel('Raumname').fill(name);
+    await dialog.getByText('Raum hinzufügen',{exact:true}).tap();
+    await settle();
+    const boxes = await page.locator('rect[data-room-id]').evaluateAll(els => els.map(el=>el.getBoundingClientRect()));
+    assert.equal(boxes.length, name === 'Küche' ? 1 : 2);
+    for (const b of boxes) assert.ok(b.left > 12 && b.right < 308 && b.top > 80 && b.bottom < 560);
+    if (boxes.length === 1) {
+      assert.ok(boxes[0].width > 200);
+      assert.equal(await page.locator('[data-dimension="north"]').textContent(),'300 cm');
+      assert.equal(await page.locator('[data-dimension="west"]').textContent(),'400 cm');
+      await page.getByTitle('Menü',{exact:true}).tap();
+    }
+  }
+  const [a,b] = (await saved()).rooms;
+  assert.ok(b.xCm >= a.xCm+a.widthCm+24 || b.yCm >= a.yCm+a.heightCm+24);
+  for (const selector of ['.selection','.toolbar']) {
+    assert.ok(await page.locator(selector).evaluate(el=>el.scrollWidth <= el.clientWidth));
+  }
+});
+
+test('grid snapping, resizing and optional furniture movement persist on reload', async t => {
+  const {page, room, settle, saved, touch} = await editor(t);
+  const dialog = page.getByRole('dialog');
+  assert.equal(await page.locator('[data-grid]').count(),0);
+  await page.getByTitle('Menu',{exact:true}).tap();
+  await dialog.getByText('Project settings',{exact:true}).tap();
+  await dialog.getByText('Show 10 cm grid').tap();
+  await dialog.getByText('Snap to grid').tap();
+  await dialog.getByRole('button',{name:'Close',exact:true}).tap();
+  await page.reload();
+  await page.locator('[data-grid="10"]').waitFor();
+  await settle();
+  const drag = async (x,y,dx,dy) => {
+    await touch('touchStart',[x,y]);
+    await touch('touchMove',[x+dx,y+dy]);
+    await touch('touchEnd');
+    await settle();
+  };
+  const b = await room.boundingBox();
+  await drag(b.x+35,b.y+38,21,16);
+  const next = await saved();
+  const r = next.rooms[0], p = next.placedObjects[0];
+  assert.ok(r.xCm > 150 && r.yCm > 300);
+  closeTo(r.xCm%10,0);
+  closeTo(r.yCm%10,0);
+  closeTo(p.xCm-r.xCm,150);
+  closeTo(p.yCm-r.yCm,170);
+  const moved = await room.boundingBox();
+  await drag(moved.x+moved.width,moved.y+moved.height,-34,-23);
+  const resized = (await saved()).rooms[0];
+  assert.ok(resized.widthCm < 500 && resized.heightCm < 400);
+  closeTo(resized.widthCm%10,0);
+  closeTo(resized.heightCm%10,0);
+  await page.getByTitle('Menu',{exact:true}).tap();
+  await dialog.getByText('Project settings',{exact:true}).tap();
+  await dialog.getByText('Move furniture with rooms').tap();
+  await dialog.getByRole('button',{name:'Close',exact:true}).tap();
+  await drag(moved.x+35,moved.y+38,-19,10);
+  const changed = await saved();
+  assert.ok(changed.rooms[0].xCm < r.xCm);
+  assert.deepEqual(changed.placedObjects[0],p);
+});
+
+test('desktop group movement keeps spacing at the boundary, respects locks and supports undo', async t => {
+  const rooms = [
+    initial.rooms[0],
+    {...initial.rooms[0], id:'second',xCm:5, yCm:780},
+    {...initial.rooms[0], id:'third',xCm:740, yCm:300,locked:true},
+  ];
+  const seed = {...initial, rooms, selectedRoomIds:rooms.map(r=>r.id)};
+  const {page, settle, saved} = await editor(t,1280,800,false,'en-US',seed);
+  await page.keyboard.press('Shift+ArrowLeft');
+  await settle();
+  const moved = await saved();
+  assert.deepEqual(moved.rooms.map(r=>r.xCm),[145,0,740]);
+  assert.equal(moved.placedObjects[0].xCm,295);
+  await page.keyboard.press('Control+z');
+  await settle();
+  assert.deepEqual((await saved()).rooms,rooms);
+  assert.deepEqual((await saved()).placedObjects,initial.placedObjects);
+});
+
+test('angled wall labels and grid alignment use the rendered geometry', async t => {
+  const seed = {...initial,
+    rooms:[{...initial.rooms[0],wallLengths:{south:430}}],
+    placedObjects:[{...initial.placedObjects[0],rotationDeg:45}]};
+  const {page,touch,settle,saved}=await editor(t,390,844,true,'en-US',seed);
+  assert.equal(await page.locator('[data-dimension="south"]').textContent(),'430 cm');
+  await page.getByTitle('Menu',{exact:true}).tap();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Project settings',{exact:true}).tap();
+  await dialog.getByText('Show 10 cm grid').tap();
+  await dialog.getByText('Snap to grid').tap();
+  await dialog.getByRole('button',{name:'Close',exact:true}).tap();
+  const box = await page.locator('[data-placed-id="item"]').boundingBox();
+  await touch('touchStart',[box.x+box.width/2,box.y+box.height/2]);
+  await touch('touchMove',[box.x+box.width/2+21,box.y+box.height/2+13]);
+  await touch('touchEnd');
+  await settle();
+  const p = (await saved()).placedObjects[0];
+  const half = 120 / Math.sqrt(2);
+  for (const v of [p.xCm+80-half,p.yCm+40-half]) closeTo(v,10*Math.round(v/10));
 });

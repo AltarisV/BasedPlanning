@@ -1,2 +1,1 @@
-export { AddRoomForm } from './AddRoomForm';
-export { ObjectDefForm } from './ObjectDefForm';
+export { SizeForm } from './SizeForm';

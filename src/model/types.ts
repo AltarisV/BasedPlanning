@@ -82,7 +82,7 @@ export interface AppState {
 }
 
 /** Active tool mode */
-export type ToolMode = 'select' | 'measure' | 'addDoor';
+export type ToolMode = 'select' | 'measure' | 'multi' | 'addDoor';
 
 /** Measurement point for the measure tool */
 export interface MeasurePoint {
@@ -114,8 +114,6 @@ export interface ExtendedDragState extends DragState {
   targetType?: DragTargetType;
   resizeHandle?: ResizeHandle; // which handle is being dragged
   initialRoom?: Room; // room state at drag start (for resize)
-  /** For multi-select drag: initial positions of all selected rooms */
-  multiDragRooms?: Array<{ id: string; startXCm: number; startYCm: number }>;
 }
 
 export interface SnapPoint {

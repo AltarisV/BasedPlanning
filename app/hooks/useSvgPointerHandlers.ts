@@ -2,13 +2,16 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { AppState, ExtendedDragState, MeasurePoint, ToolMode } from '@/src/model/types';
-import { getDragTarget, previewDrag, type DragPreview, type DragTarget } from '@/src/editor/Drag';
+import * as State from '@/src/model/state';
+import { getDragTarget, previewDrag, type DragOptions, type DragPreview, type DragTarget } from '@/src/editor/Drag';
 import { getSvgCoordinates, moveViewport, svgPixelsToCm, type Point } from '@/src/editor/Interaction';
 
 interface UseSvgPointerHandlersProps {
+  options: DragOptions;
   appState: AppState;
   svgRef: React.RefObject<SVGSVGElement | null>;
   toolMode: ToolMode;
+  onModeChange: (mode: ToolMode) => void;
   setMeasurePoints: React.Dispatch<React.SetStateAction<MeasurePoint[]>>;
   updateState: (state: AppState, recordInHistory?: boolean) => void;
 }
@@ -24,6 +27,7 @@ interface Gesture {
   origin: ReturnType<typeof getAnchor>;
   target?: DragTarget;
   measure: boolean;
+  tapRoom?: string;
   moved: boolean;
 }
 
@@ -47,11 +51,11 @@ function navigate({ base, origin, points }: Gesture) {
   return moveViewport(base, origin, current, base.zoom * scale);
 }
 
-function getPreview(gesture: Gesture): Preview {
+function getPreview(gesture: Gesture, options: DragOptions): Preview {
   const { target, points, base } = gesture;
   if (!target?.drag) return { state: navigate(gesture) };
   const point = getSvgCoordinates(getAnchor(points), base);
-  return { ...previewDrag(target.selection, target.drag, point), drag: target.drag };
+  return { ...previewDrag(target.selection, target.drag, point, options), drag: target.drag };
 }
 
 function track(gesture: Gesture, event: Pointer) {
@@ -64,13 +68,20 @@ function track(gesture: Gesture, event: Pointer) {
 }
 
 export function useSvgPointerHandlers({
-  appState, svgRef, toolMode, setMeasurePoints, updateState,
+  appState, svgRef, toolMode, setMeasurePoints, updateState, onModeChange, options,
 }: UseSvgPointerHandlersProps) {
   const active = useRef<Gesture | null>(null);
   const frame = useRef<number | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
 
+  const hold = useRef<number | null>(null);
+  function cancelHold() {
+    if (hold.current !== null) window.clearTimeout(hold.current);
+    hold.current = null;
+  }
+
   function cancelFrame() {
+    cancelHold();
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     frame.current = null;
   }
@@ -114,10 +125,24 @@ export function useSvgPointerHandlers({
     const target = !measure && event.button === 0
       ? getDragTarget(appState, event.target as Element, getSvgCoordinates(point, appState), event.shiftKey)
       : undefined;
-    active.current = {
+    const roomId = (event.target as Element).closest('[data-room-id]')?.getAttribute('data-room-id');
+    const session: Gesture = {
       pointerType: event.pointerType, inverse, points, base: appState,
       origin: getAnchor(points), target, measure, moved: false,
     };
+    active.current = session;
+    if (!roomId || !target || target.drag?.targetType === 'resize') return;
+    if (toolMode === 'multi') {
+      session.tapRoom = roomId;
+      if (!appState.selectedRoomIds.includes(roomId)) session.target = undefined;
+    } else if (event.pointerType === 'touch') {
+      hold.current = window.setTimeout(() => {
+        if (active.current !== session || session.moved) return;
+        active.current = null;
+        updateState(State.addToSelection(appState, roomId), false);
+        onModeChange('multi');
+      }, 480);
+    }
   }
 
   function handleSvgPointerMove(event: Pointer) {
@@ -125,9 +150,10 @@ export function useSvgPointerHandlers({
     if (!gesture?.points.has(event.pointerId)) return;
     track(gesture, event);
     if (!gesture.moved || frame.current !== null) return;
+    cancelHold();
     frame.current = requestAnimationFrame(() => {
       frame.current = null;
-      setPreview(getPreview(gesture));
+      setPreview(getPreview(gesture, options));
     });
   }
 
@@ -149,13 +175,16 @@ export function useSvgPointerHandlers({
     setPreview(null);
     if (gesture.moved) {
       // Include the final coordinates even when pointerup beats the next animation frame.
-      const result = getPreview(gesture);
+      const result = getPreview(gesture, options);
       updateState(result.state, !!result.drag);
     } else if (gesture.measure) {
       const { x, y } = getSvgCoordinates(gesture.origin, gesture.base);
       const point = svgPixelsToCm(x, y);
       setMeasurePoints(prev => prev.length === 1 ? [prev[0], point] : [point]);
+    } else if (gesture.tapRoom) {
+      updateState(State.toggleRoomSelection(appState, gesture.tapRoom), false);
     } else if (gesture.target && gesture.target.selection !== appState) {
+      if (toolMode === 'multi') onModeChange('select');
       updateState(gesture.target.selection, false);
     }
   }

@@ -1,281 +1,106 @@
-'use client';
+import { useRef } from 'react';
+import { Armchair, Box, CheckCheck, Copy, Download, FolderOpen, Grid2X2, House, LockKeyhole, Moon, Plus, RotateCw, Settings2, Trash2, TriangleAlert, Upload } from 'lucide-react';
+import { usePlanner } from '../../Planner';
+import * as State from '@/src/model/state';
+import { exportStateAsJson } from '@/src/storage/localStorage';
+import { SizeForm } from '../forms/SizeForm';
+import { IconButton, MeasureField, Switch } from '../Controls';
+import { Group, Panel } from './Panel';
 
-import React from 'react';
-import { AppState, HistoryState, ObjectDef, PlacedObject, Room } from '../../../src/model/types';
-import * as State from '../../../src/model/state';
-import { AddRoomForm, ObjectDefForm } from '../forms';
-
-interface LeftPanelProps {
-  appState: AppState;
-  history: HistoryState;
-  onUndo: () => void;
-  onRedo: () => void;
-  onAddRoom: (name: string, width: number, height: number) => void;
-  onUpdateGlobalWallThickness: (thickness: number) => void;
-  onExport: () => void;
-  onImport: (file: File) => void;
-  onAddObjectDef: (name: string, widthCm: number, heightCm: number) => void;
-  onPlaceObjectDef: (defId: string) => void;
-  onSelectRoom: (roomId: string, shiftKey: boolean) => void;
-  onSelectObject: (objectId: string) => void;
-  onDuplicatePlaced: (objectId: string) => void;
-  onRotatePlaced: (objectId: string, rotation: number) => void;
-  isMobileOpen?: boolean;
-  isCollapsed?: boolean;
-  onClose?: () => void;
+export function Settings() {
+  const { state, update, t, options, setOptions } = usePlanner();
+  const toggle = (key: keyof typeof options) => setOptions(p => ({...p, [key]: !p[key]}));
+  return (
+    <div className="stack">
+      <MeasureField label={t('Default wall thickness','Standard-Wandstärke')} value={state.globalWallThicknessCm}
+        min={0} onCommit={n => update(s => State.updateGlobalWallThickness(s,n))} />
+      <Switch label={t('Show 10 cm grid','10-cm-Raster anzeigen')} checked={options.grid}
+        onChange={() => setOptions(p => ({...p, grid: !p.grid, snap: false}))} />
+      <Switch label={t('Snap to grid','Am Raster einrasten')} checked={options.snap} disabled={!options.grid}
+        onChange={() => toggle('snap')} />
+      <Switch label={t('Move furniture with rooms','Möbel mit Räumen bewegen')} checked={options.carry}
+        onChange={() => toggle('carry')} />
+      <Switch label={<><Moon size={16}/>{t('Dark mode','Dunkelmodus')}</>} checked={options.dark} onChange={() => toggle('dark')} />
+      {!!state.objectDefs?.length &&
+        <button className="btn danger" onClick={() => {
+          if (confirm(t('Delete all placed furniture and library entries?', 'Alle platzierten Möbel und Bibliothekseinträge löschen?'))) update(State.deleteAllObjects);
+        }}><Trash2 size={16}/>{t('Delete all furniture','Alle Möbel löschen')}</button>}
+    </div>
+  );
 }
 
-export default function LeftPanel({
-  appState,
-  history,
-  onUndo,
-  onRedo,
-  onAddRoom,
-  onUpdateGlobalWallThickness,
-  onExport,
-  onImport,
-  onAddObjectDef,
-  onPlaceObjectDef,
-  onSelectRoom,
-  onSelectObject,
-  onDuplicatePlaced,
-  onRotatePlaced,
-  isMobileOpen,
-  isCollapsed,
-  onClose,
-}: LeftPanelProps) {
-  // Hide on desktop if collapsed
-  if (isCollapsed && !isMobileOpen) {
-    return null;
-  }
-  
+export default function LeftPanel() {
+  const {state, update, t, saved, close, fit, importPlan, tool} = usePlanner();
+  const input = useRef<HTMLInputElement>(null);
+  const defs = new Map(state.objectDefs?.map(d => [d.id,d]));
+  const rooms = new Map(state.rooms.map(r => [r.id,r]));
+  const select = (id: string) => { update(s => State.selectObject(s,id), false); tool('select'); close(); };
+  const selected = state.selectedRoomIds.length === 1 ? rooms.get(state.selectedRoomIds[0]) : undefined;
   return (
-    <>
-      {/* Mobile backdrop */}
-      {isMobileOpen && (
-        <div 
-          className="lg:hidden fixed inset-0 bg-black/30 z-40 transition-opacity"
-          onClick={onClose}
-        />
-      )}
-      <div className={`
-        w-72 bg-white border-r border-slate-200 overflow-y-auto flex flex-col shadow-sm
-        fixed lg:relative inset-y-0 left-0 z-50 lg:z-auto
-        transform transition-transform duration-300 ease-in-out
-        ${isMobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
-      `}>
-        {/* Header */}
-        <div className="p-5 border-b border-slate-100">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-lg flex items-center justify-center">
-              <span className="text-white text-sm font-bold">B</span>
-            </div>
-            <h1 className="text-xl font-bold text-slate-800 flex-1">BasedPlanning</h1>
-            {onClose && (
-              <button
-                onClick={onClose}
-                className="lg:hidden w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500 transition-all"
-              >
-                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M18 6L6 18M6 6l12 12"/>
-                </svg>
-              </button>
-            )}
-          </div>
-        </div>
-
-      <div className="flex-1 overflow-y-auto p-5">
-        {/* Undo/Redo */}
-        <div className="flex gap-2 mb-6">
-          <button
-            onClick={onUndo}
-            disabled={!State.canUndo(history)}
-            className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-all ${
-              State.canUndo(history)
-                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                : 'bg-slate-50 text-slate-300 cursor-not-allowed'
-            }`}
-            title="Undo (Ctrl+Z)"
-          >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 10h10a5 5 0 015 5v0a5 5 0 01-5 5H3M3 10l6-6M3 10l6 6"/></svg>
-            Undo
-          </button>
-          <button
-            onClick={onRedo}
-            disabled={!State.canRedo(history)}
-            className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-all ${
-              State.canRedo(history)
-                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                : 'bg-slate-50 text-slate-300 cursor-not-allowed'
-            }`}
-            title="Redo (Ctrl+Y)"
-          >
-            Redo
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 10H11a5 5 0 00-5 5v0a5 5 0 005 5h10M21 10l-6-6M21 10l-6 6"/></svg>
-          </button>
-        </div>
-
-        {/* Add Room Section */}
-        <div className="mb-6 pb-6 border-b border-slate-100 last:border-b-0 last:mb-0 last:pb-0">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">Add Room</h2>
-          <AddRoomForm onAddRoom={onAddRoom} />
-        </div>
-
-        {/* Settings */}
-        <div className="mb-6 pb-6 border-b border-slate-100 last:border-b-0 last:mb-0 last:pb-0">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">Settings</h2>
-          <label className="block text-sm font-medium text-slate-600 mb-2">
-            Wall thickness (cm)
-          </label>
-          <input
-            type="number"
-            min="0"
-            step="1"
-            value={appState.globalWallThicknessCm}
-            onChange={(e) => onUpdateGlobalWallThickness(Number(e.target.value))}
-            className="input-field w-full"
-          />
-        </div>
-
-        {/* Import/Export */}
-        <div className="mb-6 pb-6 border-b border-slate-100 last:border-b-0 last:mb-0 last:pb-0">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">Data</h2>
-          <div className="space-y-2">
-            <button
-              onClick={onExport}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-lg transition-all"
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
-              Export JSON
+    <Panel side="plan" header={<div className="brand"><span><House size={20}/></span>BasedPlanning</div>}>
+      <Group id="rooms" title={t('Rooms','Räume')} icon={Grid2X2} expanded count={rooms.size}>
+        <SizeForm room submit={(name, w, h) => {
+          update(s => State.addRoom(s,name,w,h));
+          tool('select'); close(); fit();
+        }}/>
+        {rooms.size > 0 && <div className="items">
+          {state.rooms.map(r => (
+            <button key={r.id} className="list-item" aria-pressed={state.selectedRoomIds.includes(r.id)}
+              onClick={e => {
+                const multi = e.shiftKey;
+                update(s => multi ? State.toggleRoomSelection(s, r.id) : State.selectRoom(s,r.id),false);
+                tool('select'); close();
+              }}>
+              <span className="dot"/><strong>{r.name}</strong>{r.locked && <LockKeyhole size={14}/>}
+              <small>{+r.widthCm.toFixed(1)} × {+r.heightCm.toFixed(1)} cm</small>
             </button>
-            <label className="block">
-              <input
-                type="file"
-                accept=".json"
-                onChange={(e) => {
-                  if (e.target.files?.[0]) {
-                    onImport(e.target.files[0]);
-                  }
-                }}
-                className="hidden"
-              />
-              <span className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg transition-all cursor-pointer">
-                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
-                Import JSON
-              </span>
-            </label>
-          </div>
-        </div>
-
-        {/* Objects Library */}
-        <div className="mb-6 pb-6 border-b border-slate-100 last:border-b-0 last:mb-0 last:pb-0">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">Objects Library</h2>
-          <ObjectDefForm onAdd={onAddObjectDef} />
-          <div className="mt-4 space-y-2">
-            {(appState.objectDefs ?? []).map((def) => (
-              <div key={def.id} className="flex items-center gap-2 p-2 bg-slate-50 rounded-lg hover:bg-slate-100 transition-all">
-                <div className="w-8 h-8 bg-blue-100 rounded flex items-center justify-center">
-                  <svg className="w-4 h-4 text-blue-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-medium text-slate-700 truncate">{def.name}</div>
-                  <div className="text-xs text-slate-400">{def.widthCm} × {def.heightCm} cm</div>
-                </div>
-                <button
-                  onClick={() => onPlaceObjectDef(def.id)}
-                  disabled={appState.selectedRoomIds.length === 0}
-                  title={appState.selectedRoomIds.length > 0 ? `Place in selected room` : 'Select a room first'}
-                  className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-all ${
-                    appState.selectedRoomIds.length > 0 
-                      ? 'bg-blue-600 text-white hover:bg-blue-700' 
-                      : 'bg-slate-200 text-slate-400 cursor-not-allowed'
-                  }`}
-                >
-                  Place
-                </button>
-              </div>
-            ))}
-            {(appState.objectDefs ?? []).length === 0 && (
-              <p className="text-sm text-slate-400 text-center py-4">No objects defined yet</p>
-            )}
-          </div>
-        </div>
-
-        {/* Placed Objects */}
-        {(appState.placedObjects ?? []).length > 0 && (
-          <div className="mb-6 pb-6 border-b border-slate-100 last:border-b-0 last:mb-0 last:pb-0">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">Placed Objects</h2>
-            <div className="space-y-2">
-              {(appState.placedObjects ?? []).map((p) => {
-                const def = (appState.objectDefs ?? []).find((d) => d.id === p.defId);
-                const room = appState.rooms.find((r) => r.id === p.roomId);
-                const isSelected = appState.selectedObjectId === p.id;
-                return (
-                  <div 
-                    key={p.id} 
-                    onClick={() => onSelectObject(p.id)}
-                    className={`flex items-center gap-2 p-2 rounded-lg cursor-pointer transition-all ${
-                      isSelected ? 'bg-blue-50 border border-blue-200' : 'bg-slate-50 hover:bg-slate-100 border border-transparent'
-                    }`}
-                  >
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm font-medium text-slate-700 truncate">{def?.name}</div>
-                      <div className="text-xs text-slate-400">{room?.name} • {p.rotationDeg ?? 0}°</div>
-                    </div>
-                    <button 
-                      onClick={(e) => { e.stopPropagation(); onDuplicatePlaced(p.id); }} 
-                      className="p-1.5 hover:bg-slate-200 rounded transition-all"
-                      title="Duplicate"
-                    >
-                      <svg className="w-3.5 h-3.5 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                    </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const current = p.rotationDeg ?? 0;
-                        onRotatePlaced(p.id, (current + 15) % 360);
-                      }}
-                      className="p-1.5 hover:bg-slate-200 rounded transition-all"
-                      title="Rotate 15°"
-                    >
-                      <svg className="w-3.5 h-3.5 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 4v6h6M23 20v-6h-6"/><path d="M20.49 9A9 9 0 005.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 013.51 15"/></svg>
-                    </button>
-                  </div>
-                );
-              })}
+          ))}
+        </div>}
+      </Group>
+      <Group id="library" title={t('Furniture library','Möbelbibliothek')} icon={Armchair} expanded count={defs.size}>
+        <SizeForm submit={(name,w,h) => update(s => State.addObjectDef(s,name,w,h))}/>
+        {!!defs.size && <div className="items">
+          <p className="hint">{selected ? t('Place in ','Einfügen in ') + selected.name : t('Select one room to place furniture.','Zum Platzieren einen Raum wählen.')}</p>
+          {state.objectDefs?.map(d => (
+            <div className="list-row" key={d.id}>
+              <span className="entry"><strong>{d.name}</strong><small>{d.widthCm} × {d.heightCm} cm</small></span>
+              <IconButton icon={Plus} label={t('Place ','Platzieren · ') + d.name} disabled={!selected} onClick={() => {
+                if (!selected) return;
+                update(s => State.placeObject(s,d.id,selected.id,selected.xCm + (selected.widthCm-d.widthCm)/2,selected.yCm + (selected.heightCm-d.heightCm)/2));
+                tool('select'); close();
+              }}/>
             </div>
+          ))}
+        </div>}
+      </Group>
+      <Group id="furniture" title={t('Placed furniture','Platzierte Möbel')} icon={Box} count={state.placedObjects?.length ?? 0}>
+        {!state.placedObjects?.length && <p className="hint">{t('No furniture placed yet.','Noch keine Möbel platziert.')}</p>}
+        {state.placedObjects?.map(p => (
+          <div className="list-row" key={p.id}>
+            <button className="entry" aria-pressed={state.selectedObjectId === p.id} onClick={() => select(p.id)}>
+              <strong>{defs.get(p.defId)?.name}</strong><small>{rooms.get(p.roomId)?.name} · {p.rotationDeg ?? 0}°</small>
+            </button>
+            <IconButton icon={Copy} label={t('Duplicate','Duplizieren')} onClick={() => update(s => State.duplicatePlacedObject(s,p.id))}/>
+            <IconButton icon={RotateCw} label={t('Rotate 15°','Um 15° drehen')} onClick={() => update(s => State.updatePlacedObjectRotation(s,p.id,((p.rotationDeg ?? 0)+15)%360))}/>
           </div>
-        )}
-
-        {/* Rooms List */}
-        <div className="mb-6 pb-6 border-b border-slate-100 last:border-b-0 last:mb-0 last:pb-0">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">Rooms ({appState.rooms.length})</h2>
-          <p className="text-xs text-slate-400 mb-3">Shift+click to multi-select</p>
-          <div className="space-y-1.5">
-            {appState.rooms.map((room) => (
-              <button
-                key={room.id}
-                onClick={(e) => onSelectRoom(room.id, e.shiftKey)}
-                className={`w-full text-left px-3 py-2.5 rounded-lg transition-all font-medium text-sm ${
-                  appState.selectedRoomIds.includes(room.id)
-                    ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                    : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-transparent'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <div className={`w-2 h-2 rounded-full ${appState.selectedRoomIds.includes(room.id) ? 'bg-blue-500' : 'bg-slate-300'}`}></div>
-                  <span className="flex-1 truncate">{room.name}</span>
-                  <span className="text-xs text-slate-400">{room.widthCm}×{room.heightCm}{room.wallLengths ? ' ◇' : ''}</span>
-                </div>
-              </button>
-            ))}
-            {appState.rooms.length === 0 && (
-              <p className="text-sm text-slate-400 text-center py-4">No rooms yet</p>
-            )}
-          </div>
-        </div>
+        ))}
+      </Group>
+      <Group id="settings" title={t('Project settings','Projekteinstellungen')} icon={Settings2}>
+        <Settings/>
+      </Group>
+      <Group id="files" title={t('Import & export','Import & Export')} icon={FolderOpen}>
+        <button className="btn" onClick={() => input.current?.click()}><Upload size={17}/> {t('Import JSON','JSON importieren')}</button>
+        <input ref={input} hidden type="file" accept=".json" onChange={e => {
+          const file = e.target.files?.[0];
+          if (file) void importPlan(file);
+          e.target.value = '';
+        }}/>
+        <button className="btn" onClick={() => exportStateAsJson(state)}><Download size={17}/> {t('Export JSON','JSON exportieren')}</button>
+      </Group>
+      <div className={saved ? 'saved' : 'saved danger'} role="status">{saved
+        ? <><CheckCheck size={16}/>{t('Saved locally','Lokal gespeichert')}</>
+        : <><TriangleAlert size={16}/>{t('Not saved · Export a copy','Nicht gespeichert · Kopie exportieren')}</>}
       </div>
-    </div>
-    </>
+    </Panel>
   );
 }

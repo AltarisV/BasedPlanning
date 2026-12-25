@@ -46,10 +46,9 @@ export default function CanvasLabels({ state, size, screenScale }: Props) {
       {roomLabels.map(({ room, x, y, side }) => (
         <div
           key={room.id}
-          style={position(x, y, side * Math.max(18, 20 * pxPerCm))}
-          className={`absolute top-0 left-0 whitespace-nowrap rounded-md px-2 py-1 text-[13px] leading-4 font-medium shadow-sm border ${
-            state.selectedRoomIds.includes(room.id) ? 'bg-blue-50 border-blue-300 text-blue-900' : 'bg-white/90 border-gray-200 text-gray-700'
-          }`}
+          style={position(x, y, side * (state.selectedRoomIds.includes(room.id) ? 46 : 20))}
+          className="plan-label"
+          data-selected={state.selectedRoomIds.includes(room.id)}
         >
           {room.name}
         </div>
@@ -70,7 +69,7 @@ export default function CanvasLabels({ state, size, screenScale }: Props) {
               maxWidth: width * pxPerCm * 0.9,
               fontSize: Math.min(13, Math.max(8, minSize * 0.25)),
             }}
-            className="absolute top-0 left-0 truncate rounded-lg px-1.5 py-0.5 leading-tight font-medium shadow-sm border bg-white/95 border-slate-200 text-slate-700"
+            className="plan-label object-label"
           >
             {def.name}
           </div>

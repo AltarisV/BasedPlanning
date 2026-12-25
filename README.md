@@ -57,7 +57,10 @@ npm run test:mobile
 
 ### Room Creation
 - Add rooms with name, width, and height in centimeters
-- Default starting position at (50cm, 50cm)
+- The first room starts at (50 cm, 50 cm). Additional rooms and copies use free space.
+- Fit shows the full plan on load, import and room creation. Tap Fit to return to this view.
+- Long-press a room to start multi-selection, then tap rooms to toggle them. On desktop use Shift-click.
+- Use the selection bar for properties, duplication, openings or movement. Undo and redo sit above the canvas.
 
 ### SVG Editor
 - Tap a room or object to select it. Drag to move it and use the blue handles to resize a rectangular room.
@@ -69,12 +72,17 @@ npm run test:mobile
 ### Smart Snapping
 - Rooms snap to nearby edges (2cm tolerance)
 - Visual feedback with pink dashed lines during drag
-- Prevents overlapping layouts
+- Enable the 10 cm grid in Project settings. Snap to grid takes priority over edge snapping during drags and resizing.
+- Furniture moves with rooms by default. Turn this off in Project settings to leave it in place.
 
 ### Wall Thickness
 - Global default setting (12cm by default)
 - Optional per-wall overrides per room (north/south/east/west)
 - Easy configuration via UI
+
+### Preferences
+
+The interface uses English unless the primary browser language is German. The light theme is the default. Dark mode, grid and movement settings are saved separately from the plan.
 
 ### Persistence
 - Saves completed edits and viewport gestures to browser localStorage
@@ -136,10 +144,7 @@ npm run test:mobile
 
 The clean architecture makes it easy to add:
 
-- Grid snapping
-- Furniture objects
 - Room rotation
-- Undo/redo
 - Backend API integration
 - Real-time collaboration
 - 3D visualization

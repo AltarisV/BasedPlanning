@@ -36,7 +36,8 @@ export function getEffectiveWallLengths(room: Room): { north: number; south: num
 export function isRoomRectangular(room: Room): boolean {
   if (!room.wallLengths) return true;
   const wl = getEffectiveWallLengths(room);
-  return wl.north === wl.south && wl.east === wl.west;
+  return wl.north === room.widthCm && wl.south === room.widthCm &&
+    wl.east === room.heightCm && wl.west === room.heightCm;
 }
 
 /**
